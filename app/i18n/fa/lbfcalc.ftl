@@ -1,0 +1,11 @@
+app-title = LBF Calc
+input-cue = محاسبه را تایپ کنید…
+copy = رونوشت
+persian-digits = رقم‌های فارسی
+mode-standard = ساده
+mode-scientific = علمی
+mode-programmer = برنامه‌نویسی
+col-expression = محاسبه
+col-result = نتیجه
+clear-history = پاک کردن تاریخچه
+hint = نمونه: ۵ کیلومتر به متر · 100 f to c · ۱۴۰۳/۱۰/۰۱ + ۴۵ روز · 255 in hex · 15% of 80

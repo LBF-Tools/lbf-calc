@@ -1,0 +1,21 @@
+# LBF Calc
+
+**A calculator you type into** — exact decimals, units, number bases and calendar dates. Part of [LBF Tools](https://github.com/LBF-Tools).
+
+[فارسی](README.fa.md)
+
+The result updates as you type; **Enter** adds it to the history tape and continues from the result.
+
+| Type | Result |
+|---|---|
+| `0.1 + 0.2` | `0.3` (exact decimals, not binary floating point) |
+| `15% of 80`, `5!`, `2^10`, `sqrt(2)`, `sin(30 deg)` | percent, factorial, powers, functions, angles |
+| `5 km in mi`, `100 f to c`, `1.5 GB in MiB`, `10 km / 30 min in km/h` | ~100 units in 12 dimensions |
+| `0xff`, `255 in hex`, `0b1010 \| 0b0101`, `1 << 10`, `6 xor 3` | programmer mode (HEX/DEC/OCT/BIN view) |
+| `1403/10/01 + 45 days`, `2026-12-22 to jalali`, `days between 2026-01-01 and 2026-12-22` | calendar date maths (Solar Hijri, Gregorian, Hijri) |
+| `۱۲٫۵ × ۲`, `۵ کیلومتر به متر` | Persian digits, separators and unit names |
+
+Standard, scientific and programmer keypads; Persian or Latin digits; copy the result; double-click history to reuse.
+The same engine (`lbf-calc-core`) powers the calculator in LBF Find's launcher.
+
+MIT License.

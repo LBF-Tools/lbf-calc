@@ -1,0 +1,8 @@
+{
+  "name": "LBF Calc",
+  "exe": "lbfcalc",
+  "package": "lbf-calc",
+  "shellextPackage": "",
+  "shellextDll": "",
+  "wingetId": "LBF-Tools.Calc"
+}

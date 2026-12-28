@@ -1,0 +1,11 @@
+app-title = LBF Calc
+input-cue = Type a calculation…
+copy = Copy
+persian-digits = Persian digits
+mode-standard = Standard
+mode-scientific = Scientific
+mode-programmer = Programmer
+col-expression = Calculation
+col-result = Result
+clear-history = Clear history
+hint = Try: 5 km in mi · 100 f to c · 1403/10/01 + 45 days · 255 in hex · 15% of 80
