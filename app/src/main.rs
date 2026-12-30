@@ -7,7 +7,7 @@ mod gui;
 use lbf_core::{AppPaths, CommonSettings, ToolInfo, settings as cfg};
 
 pub const TOOL: ToolInfo = ToolInfo { id: "calc", name: "LBF Calc", version: env!("CARGO_PKG_VERSION") };
-const FTL: &[(&str, &str)] = &[("en", include_str!("../i18n/en/lbfcalc.ftl")), ("fa", include_str!("../i18n/fa/lbfcalc.ftl"))];
+pub const FTL: &[(&str, &str)] = &[("en", include_str!("../i18n/en/lbfcalc.ftl")), ("fa", include_str!("../i18n/fa/lbfcalc.ftl"))];
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -26,9 +26,12 @@ const ID_CLEAR_HISTORY: u16 = 131;
 const ID_HINT: u16 = 132;
 const ID_KEY_BASE: u16 = 200;
 
-const STANDARD: &[&str] = &["7", "8", "9", "÷", "(", ")", "4", "5", "6", "×", "^", "√", "1", "2", "3", "−", "%", "!", "0", ".", "⌫", "+", "C", "="];
+const STANDARD: &[&str] = &["7", "8", "9", "÷", "(", ")", "4", "5", "6", "×", "^", "√", "1", "2", "3", "−", "%", "!", "0", ".", "⌫", "+", "AC", "="];
 const SCIENTIFIC: &[&str] = &["sin", "cos", "tan", "ln", "log", "π", "asin", "acos", "atan", "exp", "e", "mod"];
-const PROGRAMMER: &[&str] = &["A", "B", "C", "D", "E", "F", "0x", "0b", "&", "|", "xor", "<<", ">>", "~", "in hex", "in bin"];
+// Whole rows of six, so that the digits below stay in their places.
+const PROGRAMMER: &[&str] = &["A", "B", "C", "D", "E", "F", "0x", "0b", "&", "|", "xor", "~", "<<", ">>", "mod", "in hex", "in bin", "in dec"];
+/// Typed right after Enter, these go on from the result; anything else starts a new calculation.
+const CONTINUES: &str = "+-*/^%!&|×÷−";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -66,12 +69,14 @@ struct App {
     settings: Settings,
     ui: Option<Ui>,
     last: Option<Value>,
+    /// The result that Enter put into the input, until something is typed.
+    fresh: Option<String>,
     initial: String,
 }
 
 pub fn run(paths: AppPaths, initial: String) {
     let settings: Settings = cfg::load(&paths.settings_file());
-    let app = App { paths, settings, ui: None, last: None, initial };
+    let app = App { paths, settings, ui: None, last: None, fresh: None, initial };
     let spec = WindowSpec {
         class: "LBF.Calc.Main".into(),
         title: tr("app-title"),
@@ -87,6 +92,21 @@ pub fn run(paths: AppPaths, initial: String) {
         window::show(w);
         lbf_ui::run();
     }
+}
+
+/// Numbers and quantities read from left to right in Persian too (or the minus sign ends up behind the number).
+fn shown(v: &Value, f: Format) -> String {
+    let s = calc::format_value(v, f);
+    if matches!(v, Value::Date(..)) { s } else { lbf_i18n::ltr(&s) }
+}
+
+/// The programmer view. Negative numbers as two's complement, in 64 bits where they fit.
+fn base_lines(i: i128) -> [String; 4] {
+    let (hex, oct, bin) = match i64::try_from(i) {
+        Ok(n) => (format!("{n:X}"), format!("{n:o}"), format!("{n:b}")),
+        Err(_) => (format!("{i:X}"), format!("{i:o}"), format!("{i:b}")),
+    };
+    [format!("HEX  {hex}"), format!("DEC  {i}"), format!("OCT  {oct}"), format!("BIN  {bin}")]
 }
 
 impl App {
@@ -109,27 +129,29 @@ impl App {
         let ui = self.ui.as_ref().expect("created");
         match calc::evaluate(&text) {
             Ok(v) => {
-                ui.result.set_text(&format!("= {}", calc::format_value(&v, f)));
+                ui.result.set_text(&format!("= {}", shown(&v, f)));
                 ui.result.set_color(None);
                 // Programmer view: integer results in four bases.
-                let int = match &v {
-                    Value::Num(n) => {
-                        let x = n.to_f64();
-                        (x.fract() == 0.0 && x.abs() < 9.0e18).then_some(x as i64)
-                    }
+                let lines = match &v {
+                    Value::Num(n) => n.to_int().map(base_lines),
                     _ => None,
-                };
-                let lines = match int {
-                    Some(i) => vec![format!("HEX  {i:X}"), format!("DEC  {i}"), format!("OCT  {i:o}"), format!("BIN  {i:b}")],
-                    None => vec![String::new(); 4],
-                };
+                }
+                .unwrap_or_default();
                 for (l, s) in ui.bases.iter().zip(lines) {
                     l.set_text(&s);
                 }
                 self.last = Some(v);
             }
             Err(e) => {
-                let msg = if text.trim().is_empty() { String::new() } else { format!("… {e}") };
+                let msg = if text.trim().is_empty() {
+                    String::new()
+                } else if e.is_unfinished() {
+                    "…".into()
+                } else {
+                    let (key, about) = e.key();
+                    let m = tr(key);
+                    if about.is_empty() { m } else { format!("{m}: {}", lbf_i18n::ltr(&about)) }
+                };
                 ui.result.set_text(&msg);
                 ui.result.set_color(Some(TextColor::Muted));
                 for l in &ui.bases {
@@ -148,27 +170,57 @@ impl App {
         self.settings.history.truncate(200);
         self.save();
         self.fill_history();
-        // Continue from the result (plain digits so it can be edited).
-        let plain = calc::format_value(v, Format::default());
-        let next = if matches!(v, Value::Num(_)) { plain } else { r };
-        let ui = self.ui();
-        ui.input.set_text(&next);
-        ui.input.select_all();
+        // Continue from the result, with all its digits: 1/3, Enter, ×3 is 1 again.
+        let next = if let Value::Num(n) = v { calc::all_digits(*n) } else { r };
+        self.set_input(&next);
+        self.ui().input.select_all();
+        self.fresh = Some(next);
+    }
+
+    /// Puts text into the input with the caret at its end. The control's own change message does not get through while
+    /// a command is being handled, so the result is worked out here.
+    fn set_input(&mut self, text: &str) {
+        let input = self.ui().input;
+        input.set_text(text);
+        let n = text.encode_utf16().count();
+        // SAFETY: EM_SETSEL on our own edit.
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SendMessageW(input.0, 0x00B1, Some(windows::Win32::Foundation::WPARAM(n)), Some(LPARAM(n as isize)));
+        }
+        self.fresh = None;
+        self.recalc();
+    }
+
+    /// The user typed. An operator right after Enter goes on from the result it has just replaced.
+    fn typed(&mut self) {
+        let text = self.ui().input.text();
+        match self.fresh.take() {
+            Some(result) if text.chars().count() == 1 && CONTINUES.contains(&text) => self.set_input(&format!("{result}{text}")),
+            _ => self.recalc(),
+        }
     }
 
     fn fill_history(&self) {
         let Some(ui) = &self.ui else { return };
         ui.history.clear();
         for (e, r) in &self.settings.history {
-            ui.history.push_row(&[&lbf_i18n::ltr(e), &r.to_string()]);
+            // Dates are sentences in the UI's direction; numbers always read from the left.
+            let r = if r.contains('(') { r.clone() } else { lbf_i18n::ltr(r) };
+            ui.history.push_row(&[&lbf_i18n::ltr(e), &r]);
         }
     }
 
-    fn press(&mut self, w: Win, key: &str) {
-        let ui = self.ui();
-        let cur = ui.input.text();
+    fn press(&mut self, key: &str) {
+        let cur = self.ui().input.text();
+        // As when typing: after Enter a digit starts afresh, an operator goes on.
+        let cur = match &self.fresh {
+            Some(r) if *r == cur && !(CONTINUES.contains(key) || matches!(key, "mod" | "xor" | "<<" | ">>" | "in hex" | "in bin" | "in dec" | "⌫")) => {
+                String::new()
+            }
+            _ => cur,
+        };
         let new = match key {
-            "C" if self.settings.mode != Mode::Programmer || cur.is_empty() => String::new(),
+            "AC" => String::new(),
             "⌫" => {
                 let mut c = cur.clone();
                 c.pop();
@@ -181,18 +233,11 @@ impl App {
             "√" => format!("{cur}sqrt("),
             "π" => format!("{cur}pi"),
             "sin" | "cos" | "tan" | "ln" | "log" | "asin" | "acos" | "atan" | "exp" => format!("{cur}{key}("),
-            "mod" | "xor" | "in hex" | "in bin" => format!("{cur} {key} "),
+            "mod" | "xor" | "in hex" | "in bin" | "in dec" => format!("{cur} {key} "),
             k => format!("{cur}{k}"),
         };
-        ui.input.set_text(&new);
-        ui.input.focus();
-        // Caret to the end.
-        // SAFETY: EM_SETSEL on our own edit.
-        unsafe {
-            let n = new.encode_utf16().count();
-            windows::Win32::UI::WindowsAndMessaging::SendMessageW(ui.input.0, 0x00B1, Some(windows::Win32::Foundation::WPARAM(n)), Some(LPARAM(n as isize)));
-        }
-        let _ = w;
+        self.ui().input.focus();
+        self.set_input(&new);
     }
 
     fn rebuild_keys(&mut self, w: Win) {
@@ -208,7 +253,8 @@ impl App {
         }
         labels.extend(STANDARD);
         for (i, l) in labels.iter().enumerate() {
-            let c = Ctl::button(w, ID_KEY_BASE + i as u16, l);
+            // A single & would underline the next letter; brackets and arrows would be mirrored in Persian.
+            let c = Ctl::button(w, ID_KEY_BASE + i as u16, &lbf_i18n::ltr(&l.replace('&', "&&")));
             ui.keys.push((l.to_string(), c));
         }
         for (i, m) in ui.modes.iter().enumerate() {
@@ -321,11 +367,9 @@ impl Handler for App {
 
     fn on_command(&mut self, w: Win, id: u16, code: u16) {
         match id {
-            ID_INPUT if code == EN_CHANGE as u16 => self.recalc(),
+            ID_INPUT if code == EN_CHANGE as u16 => self.typed(),
             1 => self.commit(),
-            2 => {
-                self.ui().input.set_text("");
-            }
+            2 => self.set_input(""),
             ID_COPY => {
                 if let Some(v) = &self.last {
                     lbf_win::clipboard::set_text(Some(w.hwnd), &calc::format_value(v, Format { group_thousands: false, ..self.format() }));
@@ -348,7 +392,7 @@ impl Handler for App {
             }
             id if id >= ID_KEY_BASE => {
                 if let Some(k) = self.ui().keys.get((id - ID_KEY_BASE) as usize).map(|(l, _)| l.clone()) {
-                    self.press(w, &k);
+                    self.press(&k);
                 }
             }
             _ => {}
@@ -359,17 +403,62 @@ impl Handler for App {
         if nm.idFrom != ID_HISTORY as usize {
             return None;
         }
-        let ui = self.ui.as_ref()?;
+        let list = &self.ui.as_ref()?.history;
         match nm.code {
-            NM_CUSTOMDRAW => Some(ui.history.custom_draw(lparam, None)),
+            NM_CUSTOMDRAW => Some(list.custom_draw(lparam, None)),
             NM_DBLCLK => {
-                if let Some((e, _)) = ui.history.selected().first().and_then(|i| self.settings.history.get(*i as usize)) {
-                    ui.input.set_text(e);
-                    ui.input.focus();
+                if let Some((e, _)) = list.selected().first().and_then(|i| self.settings.history.get(*i as usize)).cloned() {
+                    self.set_input(&e);
+                    self.ui().input.focus();
                 }
                 Some(LRESULT(0))
             }
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bases_are_exact() {
+        assert_eq!(base_lines(255), ["HEX  FF", "DEC  255", "OCT  377", "BIN  11111111"]);
+        // One more than a floating-point number can tell apart.
+        assert_eq!(base_lines(9_007_199_254_740_993)[0], "HEX  20000000000001");
+        assert_eq!(base_lines(u64::MAX as i128)[0], "HEX  FFFFFFFFFFFFFFFF");
+        assert_eq!(base_lines(-1)[0], "HEX  FFFFFFFFFFFFFFFF");
+    }
+
+    /// Every message of the calculator exists in both languages.
+    #[test]
+    fn messages_are_translated() {
+        let inputs = [
+            "2 )",
+            "1.2.3",
+            "2026-02-30",
+            "foo",
+            "5 kg in km",
+            "5 + 2 km",
+            "(2 km)^2",
+            "sqrt()",
+            "1.5 & 1",
+            "5 to jalali",
+            "-2026-01-01",
+            "sqrt(-1)",
+            "ln(0)",
+            "171!",
+            "asin(2)",
+            "2^99999",
+            "2026-01-01 + 99999999999 days",
+            "5/0",
+        ];
+        for i in inputs {
+            let key = calc::evaluate(i).unwrap_err().key().0;
+            for (lang, ftl) in crate::FTL {
+                assert!(ftl.contains(&format!("\n{key} = ")), "{key} is missing in {lang}");
+            }
         }
     }
 }
