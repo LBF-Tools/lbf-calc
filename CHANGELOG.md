@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-30
 
 - Live expression input over `lbf-calc-core`: exact decimals (float fallback beyond 28 digits), functions, constants, percent/factorial, implicit multiplication.
 - ~100 units in 12 dimensions with exact conversions; programmer mode (bases, bitwise, HEX/DEC/OCT/BIN view); Solar Hijri/Gregorian/Hijri date maths.
