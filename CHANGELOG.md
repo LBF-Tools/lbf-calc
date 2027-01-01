@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 — unreleased
+
+- Settings survive a power cut; a damaged settings file is kept as `….toml.broken`; and when another program holds the file at
+  the start, it is no longer replaced by the standard settings.
+- The selected line of the history can be seen in the dark theme while you type.
+
 ## 0.1.0 — 2026-12-30
 
 - Live expression input over `lbf-calc-core`: exact decimals (float fallback beyond 28 digits), functions, constants, percent/factorial, implicit multiplication.
